@@ -210,6 +210,39 @@ $('newProj').addEventListener('submit', (e) => {
   render(name);
 });
 
+// ---------- import text ----------
+function parseImport(text, defaultDay) {
+  const rows = [];
+  let day = defaultDay, project = null, pos = Date.now() / 1000;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) { project = null; continue; }
+    const m = line.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/);
+    if (m) {
+      const year = m[3] ? +m[3] : parse(defaultDay).getFullYear();
+      day = ymd(new Date(year, +m[2] - 1, +m[1]));
+      project = null;
+      continue;
+    }
+    if (project === null) { project = line.replace(/:$/, '').trim(); continue; }
+    const done = /^\[x\]\s*/i.test(line);
+    rows.push({ day, original_day: day, project, text: line.replace(/^\[[ x]\]\s*/i, ''), done, position: pos++ });
+  }
+  return rows;
+}
+
+$('importBtn').onclick = () => { $('importText').value = ''; $('importDlg').showModal(); };
+$('importDo').onclick = async (e) => {
+  e.preventDefault();
+  const rows = parseImport($('importText').value, currentDay);
+  if (!rows.length) return toast('Không tìm thấy task nào', 2500);
+  $('importDlg').close();
+  const { error } = await sb.from('tasks').insert(rows);
+  if (fail(error)) return;
+  toast(`Đã import ${rows.length} task`, 2500);
+  go(rows[0].day);
+};
+
 // ---------- lifecycle ----------
 let channel = null;
 let started = false;
