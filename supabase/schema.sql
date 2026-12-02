@@ -24,3 +24,6 @@ create policy "own tasks" on public.tasks
 
 -- Realtime để đồng bộ giữa các thiết bị
 alter publication supabase_realtime add table public.tasks;
+
+-- Đánh dấu task quan trọng kèm ngày giờ
+alter table public.tasks add column if not exists important_at timestamptz;

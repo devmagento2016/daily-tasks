@@ -53,6 +53,11 @@
   .dlg small { color:var(--muted); }
   .dlg textarea { width:100%; font:14px/1.4 ui-monospace, monospace; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px; }
   .dlg .row { display:flex; justify-content:flex-end; gap:8px; }
+  .imp { border:none; padding:0; width:16px; font-weight:700; color:var(--muted); opacity:0; flex:none; }
+  li:hover .imp { opacity:.5; }
+  .imp.on, li:hover .imp.on { opacity:1; color:#ef4444; }
+  @media (hover:none) { .imp { opacity:.25; } }
+  .dlg input[type=datetime-local] { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); color-scheme:light dark; }
   [hidden] { display:none !important; }
 </style>
 </head>
@@ -92,6 +97,14 @@
     <small>Dòng ngày (vd <code>2/12</code>) · dòng đầu mỗi nhóm = project · các dòng sau = task · nhóm cách nhau 1 dòng trống. Prefix <code>[x]</code> = đã xong. Không có dòng ngày → ngày đang xem.</small>
     <textarea id="importText" rows="14"></textarea>
     <div class="row"><button value="cancel">Huỷ</button><button class="primary" id="importDo" value="ok">Import</button></div>
+  </form>
+</dialog>
+<dialog id="impDlg">
+  <form method="dialog" class="dlg">
+    <b>❗ Task quan trọng</b>
+    <small id="impTitle"></small>
+    <input type="datetime-local" id="impWhen">
+    <div class="row"><button value="cancel">Huỷ</button><button id="impClear">Bỏ đánh dấu</button><button class="primary" id="impSave">Lưu</button></div>
   </form>
 </dialog>
 <div class="status" id="status"></div>

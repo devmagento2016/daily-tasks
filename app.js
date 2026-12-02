@@ -172,8 +172,14 @@ function render(focusProject) {
       const carried = t.original_day !== t.day
         ? el('span', { className: 'carried', title: 'Tạo ngày ' + t.original_day, textContent: '↪ ' + short(t.original_day) })
         : null;
+      const imp = el('button', {
+        className: t.important_at ? 'imp on' : 'imp',
+        textContent: '!',
+        title: t.important_at ? '⏰ ' + fmtDateTime(t.important_at) : 'Đánh dấu quan trọng',
+        onclick: () => openImportant(t),
+      });
       const x = el('button', { className: 'x', textContent: '✕', title: 'Xoá', onclick: () => deleteTask(t) });
-      ul.append(el('li', { className: t.done ? 'done' : '' }, cb, txt, carried, x));
+      ul.append(el('li', { className: t.done ? 'done' : '' }, imp, cb, txt, carried, x));
     }
 
     const addInput = el('input', { placeholder: '+ Thêm task' });
@@ -209,6 +215,38 @@ $('newProj').addEventListener('submit', (e) => {
   if (!groups().has(name)) (pendingProjects[currentDay] ||= []).push(name);
   render(name);
 });
+
+// ---------- important ----------
+const pad = (n) => String(n).padStart(2, '0');
+function fmtDateTime(iso) {
+  const d = new Date(iso);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())} ${DOW[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
+}
+const toLocalInput = (d) => `${ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+let impTask = null;
+function openImportant(t) {
+  impTask = t;
+  let d;
+  if (t.important_at) d = new Date(t.important_at);
+  else { d = new Date(); d.setDate(d.getDate() + 1); d.setHours(14, 0, 0, 0); } // mặc định 14:00 ngày mai
+  $('impWhen').value = toLocalInput(d);
+  $('impTitle').textContent = t.text;
+  $('impClear').hidden = !t.important_at;
+  $('impDlg').showModal();
+}
+$('impSave').onclick = (e) => {
+  e.preventDefault();
+  const v = $('impWhen').value;
+  if (!v) return;
+  $('impDlg').close();
+  updateTask(impTask, { important_at: new Date(v).toISOString() });
+};
+$('impClear').onclick = (e) => {
+  e.preventDefault();
+  $('impDlg').close();
+  updateTask(impTask, { important_at: null });
+};
 
 // ---------- import text ----------
 function parseImport(text, defaultDay) {
