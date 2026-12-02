@@ -1,0 +1,245 @@
+const { SUPABASE_URL, SUPABASE_ANON_KEY } = window.APP_CONFIG;
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true },
+});
+
+const $ = (id) => document.getElementById(id);
+const DOW = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+
+// ---------- date helpers (local time) ----------
+const ymd = (d) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return ymd(d); };
+const isWeekday = (s) => { const w = parse(s).getDay(); return w >= 1 && w <= 5; };
+const todayStr = () => ymd(new Date());
+const short = (s) => { const d = parse(s); return `${d.getDate()}/${d.getMonth() + 1}`; };
+
+// ---------- state ----------
+let user = null;
+let currentDay = todayStr();
+let tasks = [];                     // tasks of currentDay
+const pendingProjects = {};         // day -> [project names chưa có task]
+
+function toast(msg, ms = 1500) {
+  const el = $('status');
+  el.textContent = msg; el.style.display = 'block';
+  clearTimeout(toast.t);
+  if (ms) toast.t = setTimeout(() => (el.style.display = 'none'), ms);
+}
+function fail(error) { if (error) { console.error(error); toast('Lỗi: ' + error.message, 4000); } return !!error; }
+
+// ---------- auth ----------
+async function initAuth() {
+  const { data } = await sb.auth.getSession();
+  setUser(data.session?.user ?? null);
+  sb.auth.onAuthStateChange((_e, session) => setUser(session?.user ?? null));
+}
+
+let authReady = false;
+function setUser(u) {
+  if (authReady && u?.id === user?.id) return;
+  authReady = true;
+  user = u;
+  $('authView').hidden = !!u;
+  $('appView').hidden = !u;
+  // setTimeout: tránh deadlock khi gọi Supabase bên trong onAuthStateChange
+  if (u) { $('who').textContent = u.email; setTimeout(start, 0); }
+}
+
+$('authView').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('authMsg').textContent = 'Đang đăng nhập…';
+  const { error } = await sb.auth.signInWithPassword({ email: $('email').value, password: $('password').value });
+  $('authMsg').textContent = error ? error.message : '';
+});
+$('signup').onclick = async () => {
+  if (!$('authView').reportValidity()) return;
+  $('authMsg').textContent = 'Đang tạo tài khoản…';
+  const { data, error } = await sb.auth.signUp({ email: $('email').value, password: $('password').value });
+  $('authMsg').textContent = error ? error.message
+    : data.session ? '' : 'Đã tạo. Kiểm tra email để xác nhận rồi đăng nhập.';
+};
+$('logout').onclick = () => sb.auth.signOut();
+
+// ---------- rollover ----------
+// Chỉ chạy vào ngày trong tuần (T2–T6): mọi task chưa xong ở các ngày trước được dời sang hôm nay.
+// Thứ 7 / CN không dời → task còn lại của T6 sẽ sang T2.
+async function rollover() {
+  const today = todayStr();
+  if (!isWeekday(today)) return;
+  const { data, error } = await sb.from('tasks')
+    .update({ day: today })
+    .lt('day', today).eq('done', false)
+    .select('id');
+  if (!fail(error) && data.length) toast(`Đã chuyển ${data.length} task chưa xong sang hôm nay`, 3000);
+}
+
+// ---------- data ----------
+async function load() {
+  const day = currentDay;
+  const { data, error } = await sb.from('tasks').select('*')
+    .eq('day', day).order('position').order('created_at');
+  if (fail(error) || day !== currentDay) return;
+  tasks = data;
+  render();
+}
+
+function groups() {
+  const map = new Map();
+  for (const t of tasks) {
+    if (!map.has(t.project)) map.set(t.project, []);
+    map.get(t.project).push(t);
+  }
+  for (const p of pendingProjects[currentDay] || []) if (!map.has(p)) map.set(p, []);
+  return map;
+}
+
+const nextPos = () => (tasks.length ? Math.max(...tasks.map((t) => t.position)) + 1 : 1);
+
+async function addTask(project, text) {
+  const row = { day: currentDay, original_day: currentDay, project, text, position: nextPos() };
+  const { data, error } = await sb.from('tasks').insert(row).select().single();
+  if (fail(error)) return;
+  tasks.push(data);
+  pendingProjects[currentDay] = (pendingProjects[currentDay] || []).filter((p) => p !== project);
+  render(project);
+}
+
+async function updateTask(t, patch) {
+  Object.assign(t, patch);
+  render();
+  fail((await sb.from('tasks').update(patch).eq('id', t.id)).error);
+}
+
+async function deleteTask(t) {
+  tasks = tasks.filter((x) => x !== t);
+  render();
+  fail((await sb.from('tasks').delete().eq('id', t.id)).error);
+}
+
+async function renameProject(oldName, newName) {
+  newName = newName.trim();
+  if (!newName || newName === oldName) return render();
+  const pend = pendingProjects[currentDay] || [];
+  if (pend.includes(oldName)) pendingProjects[currentDay] = pend.map((p) => (p === oldName ? newName : p));
+  tasks.forEach((t) => t.project === oldName && (t.project = newName));
+  render();
+  fail((await sb.from('tasks').update({ project: newName }).eq('day', currentDay).eq('project', oldName)).error);
+}
+
+async function deleteProject(name, count) {
+  if (count && !confirm(`Xoá project "${name}" và ${count} task của ngày này?`)) return;
+  pendingProjects[currentDay] = (pendingProjects[currentDay] || []).filter((p) => p !== name);
+  tasks = tasks.filter((t) => t.project !== name);
+  render();
+  if (count) fail((await sb.from('tasks').delete().eq('day', currentDay).eq('project', name)).error);
+}
+
+// ---------- render ----------
+function el(tag, props = {}, ...children) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...children.filter(Boolean));
+  return e;
+}
+
+function render(focusProject) {
+  const d = parse(currentDay);
+  $('dateLabel').textContent = short(currentDay);
+  const sub = $('dateSub');
+  sub.textContent = DOW[d.getDay()] + (currentDay === todayStr() ? ' · Hôm nay' : '');
+  sub.className = isWeekday(currentDay) ? '' : 'weekend';
+
+  const list = $('list');
+  list.innerHTML = '';
+  const g = groups();
+  if (!g.size) list.append(el('p', { className: 'empty', textContent: 'Chưa có task nào. Thêm project bên dưới 👇' }));
+
+  for (const [project, items] of g) {
+    const doneCount = items.filter((t) => t.done).length;
+    const title = el('input', { value: project, onchange: (e) => renameProject(project, e.target.value) });
+    title.onkeydown = (e) => e.key === 'Enter' && e.target.blur();
+
+    const ul = el('ul');
+    for (const t of items) {
+      const cb = el('input', { type: 'checkbox', checked: t.done, onchange: (e) => updateTask(t, { done: e.target.checked }) });
+      const txt = el('input', { className: 'text', value: t.text });
+      txt.onchange = (e) => {
+        const v = e.target.value.trim();
+        v ? updateTask(t, { text: v }) : deleteTask(t);
+      };
+      txt.onkeydown = (e) => e.key === 'Enter' && e.target.blur();
+      const carried = t.original_day !== t.day
+        ? el('span', { className: 'carried', title: 'Tạo ngày ' + t.original_day, textContent: '↪ ' + short(t.original_day) })
+        : null;
+      const x = el('button', { className: 'x', textContent: '✕', title: 'Xoá', onclick: () => deleteTask(t) });
+      ul.append(el('li', { className: t.done ? 'done' : '' }, cb, txt, carried, x));
+    }
+
+    const addInput = el('input', { placeholder: '+ Thêm task' });
+    addInput.onkeydown = (e) => {
+      if (e.key === 'Enter' && e.target.value.trim()) { addTask(project, e.target.value.trim()); e.target.value = ''; }
+    };
+    addInput.dataset.project = project;
+
+    list.append(el('section', { className: 'project' },
+      el('div', { className: 'ptitle' }, title,
+        el('span', { className: 'cnt', textContent: `${doneCount}/${items.length}` }),
+        el('button', { className: 'x', textContent: '✕', title: 'Xoá project', onclick: () => deleteProject(project, items.length) })),
+      ul,
+      el('div', { className: 'add' }, addInput)));
+  }
+
+  if (focusProject) {
+    [...list.querySelectorAll('.add input')].find((i) => i.dataset.project === focusProject)?.focus();
+  }
+}
+
+// ---------- navigation ----------
+function go(day) { currentDay = day; tasks = []; render(); load(); }
+$('prev').onclick = () => go(addDays(currentDay, -1));
+$('next').onclick = () => go(addDays(currentDay, 1));
+$('todayBtn').onclick = () => go(todayStr());
+
+$('newProj').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = $('newProjName').value.trim();
+  if (!name) return;
+  $('newProjName').value = '';
+  if (!groups().has(name)) (pendingProjects[currentDay] ||= []).push(name);
+  render(name);
+});
+
+// ---------- lifecycle ----------
+let channel = null;
+let started = false;
+async function start() {
+  currentDay = todayStr();
+  render();
+  await rollover();
+  await load();
+  if (channel) sb.removeChannel(channel);
+  let t;
+  channel = sb.channel('tasks-' + user.id)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks', filter: `user_id=eq.${user.id}` },
+      () => { clearTimeout(t); t = setTimeout(load, 300); })
+    .subscribe();
+  if (!started) {
+    started = true;
+    // Mở lại app (PWA trên điện thoại thường để nền qua đêm) → kiểm tra sang ngày mới
+    let lastToday = todayStr();
+    document.addEventListener('visibilitychange', async () => {
+      if (document.hidden || !user) return;
+      const now = todayStr();
+      if (now !== lastToday) {
+        if (currentDay === lastToday) currentDay = now;
+        lastToday = now;
+        await rollover();
+      }
+      load();
+    });
+  }
+}
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+initAuth();
