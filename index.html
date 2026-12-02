@@ -18,7 +18,11 @@
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 "Segoe UI", system-ui, sans-serif; }
   .wrap { max-width:720px; margin:0 auto; padding:0 16px 80px; padding-top:env(safe-area-inset-top); }
-  header { display:flex; align-items:center; gap:8px; position:sticky; top:0; background:var(--bg); padding:10px 0; z-index:5; border-bottom:1px solid var(--line); }
+  .tabs { display:flex; gap:4px; }
+  .tabs button { flex:1; border:none; border-bottom:2px solid transparent; border-radius:0; color:var(--muted); }
+  .tabs button.active { color:var(--fg); border-bottom-color:var(--accent); }
+  .daynav { display:flex; align-items:center; gap:8px; }
+  header { display:flex; flex-direction:column; align-items:stretch; gap:8px; position:sticky; top:0; background:var(--bg); padding:10px 0; z-index:5; border-bottom:1px solid var(--line); }
   header h1 { font-size:22px; font-weight:500; margin:0; flex:1; text-align:center; line-height:1.2; }
   header small { display:block; font-size:12px; color:var(--muted); font-weight:400; }
   button { font:inherit; color:inherit; background:none; border:1px solid var(--line); border-radius:8px; padding:6px 10px; cursor:pointer; }
@@ -74,10 +78,16 @@
 
   <main id="appView" hidden>
     <header>
-      <button id="prev" aria-label="Ngày trước">‹</button>
-      <h1><span id="dateLabel"></span><small id="dateSub"></small></h1>
-      <button id="todayBtn">Hôm nay</button>
-      <button id="next" aria-label="Ngày sau">›</button>
+      <nav class="tabs">
+        <button data-tab="work">💼 Công việc</button>
+        <button data-tab="personal">🏠 Cá nhân</button>
+      </nav>
+      <div id="dayNav" class="daynav">
+        <button id="prev" aria-label="Ngày trước">‹</button>
+        <h1><span id="dateLabel"></span><small id="dateSub"></small></h1>
+        <button id="todayBtn">Hôm nay</button>
+        <button id="next" aria-label="Ngày sau">›</button>
+      </div>
     </header>
     <div id="list"></div>
     <form class="newproj" id="newProj">

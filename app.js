@@ -70,19 +70,31 @@ async function rollover() {
   if (!isWeekday(today)) return;
   const { data, error } = await sb.from('tasks')
     .update({ day: today })
-    .lt('day', today).eq('done', false)
+    .eq('list', 'work').lt('day', today).eq('done', false)
     .select('id');
   if (!fail(error) && data.length) toast(`Đã chuyển ${data.length} task chưa xong sang hôm nay`, 3000);
 }
 
 // ---------- data ----------
+// tab: 'work' (theo ngày + project) | 'personal' (1 danh sách, không ngày/project)
+let tab = (() => { try { return localStorage.getItem('tab') || 'work'; } catch { return 'work'; } })();
+
 async function load() {
-  const day = currentDay;
-  const { data, error } = await sb.from('tasks').select('*')
-    .eq('day', day).order('position').order('created_at');
-  if (fail(error) || day !== currentDay) return;
-  tasks = data;
+  const day = currentDay, t = tab;
+  let q = sb.from('tasks').select('*').eq('list', t);
+  if (t === 'work') q = q.eq('day', day);
+  const { data, error } = await q.order('done').order('position').order('created_at');
+  if (fail(error) || day !== currentDay || t !== tab) return;
+  tasks = t === 'work' ? data.sort((a, b) => a.position - b.position) : data;
   render();
+}
+
+function setTab(t) {
+  tab = t;
+  try { localStorage.setItem('tab', t); } catch {}
+  tasks = [];
+  render();
+  load();
 }
 
 function groups() {
@@ -98,7 +110,8 @@ function groups() {
 const nextPos = () => (tasks.length ? Math.max(...tasks.map((t) => t.position)) + 1 : 1);
 
 async function addTask(project, text) {
-  const row = { day: currentDay, original_day: currentDay, project, text, position: nextPos() };
+  const day = tab === 'work' ? currentDay : todayStr();
+  const row = { list: tab, day, original_day: day, project, text, position: nextPos() };
   const { data, error } = await sb.from('tasks').insert(row).select().single();
   if (fail(error)) return;
   tasks.push(data);
@@ -125,7 +138,7 @@ async function renameProject(oldName, newName) {
   if (pend.includes(oldName)) pendingProjects[currentDay] = pend.map((p) => (p === oldName ? newName : p));
   tasks.forEach((t) => t.project === oldName && (t.project = newName));
   render();
-  fail((await sb.from('tasks').update({ project: newName }).eq('day', currentDay).eq('project', oldName)).error);
+  fail((await sb.from('tasks').update({ project: newName }).eq('list', 'work').eq('day', currentDay).eq('project', oldName)).error);
 }
 
 async function deleteProject(name, count) {
@@ -133,7 +146,7 @@ async function deleteProject(name, count) {
   pendingProjects[currentDay] = (pendingProjects[currentDay] || []).filter((p) => p !== name);
   tasks = tasks.filter((t) => t.project !== name);
   render();
-  if (count) fail((await sb.from('tasks').delete().eq('day', currentDay).eq('project', name)).error);
+  if (count) fail((await sb.from('tasks').delete().eq('list', 'work').eq('day', currentDay).eq('project', name)).error);
 }
 
 // ---------- render ----------
@@ -143,15 +156,65 @@ function el(tag, props = {}, ...children) {
   return e;
 }
 
+function taskLi(t) {
+  const cb = el('input', { type: 'checkbox', checked: t.done, onchange: (e) => updateTask(t, { done: e.target.checked }) });
+  const txt = el('input', { className: 'text', value: t.text });
+  txt.onchange = (e) => {
+    const v = e.target.value.trim();
+    v ? updateTask(t, { text: v }) : deleteTask(t);
+  };
+  txt.onkeydown = (e) => e.key === 'Enter' && e.target.blur();
+  const carried = tab === 'work' && t.original_day !== t.day
+    ? el('span', { className: 'carried', title: 'Tạo ngày ' + t.original_day, textContent: '↪ ' + short(t.original_day) })
+    : null;
+  const imp = el('button', {
+    className: t.important_at ? 'imp on' : 'imp',
+    textContent: '!',
+    title: t.important_at ? '⏰ ' + fmtDateTime(t.important_at) : 'Đánh dấu quan trọng',
+    onclick: () => openImportant(t),
+  });
+  const x = el('button', { className: 'x', textContent: '✕', title: 'Xoá', onclick: () => deleteTask(t) });
+  return el('li', { className: t.done ? 'done' : '' }, imp, cb, txt, carried, x);
+}
+
+function addInputFor(project) {
+  const addInput = el('input', { placeholder: tab === 'work' ? '+ Thêm task' : '+ Thêm việc cần làm' });
+  addInput.onkeydown = (e) => {
+    if (e.key === 'Enter' && e.target.value.trim()) { addTask(project, e.target.value.trim()); e.target.value = ''; }
+  };
+  addInput.dataset.project = project;
+  return addInput;
+}
+
 function render(focusProject) {
+  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  const work = tab === 'work';
+  $('dayNav').hidden = !work;
+  $('newProj').hidden = !work;
+  $('importBtn').hidden = !work;
+
+  const list = $('list');
+  list.innerHTML = '';
+
+  if (!work) {
+    const ul = el('ul');
+    tasks.forEach((t) => ul.append(taskLi(t)));
+    const doneCount = tasks.filter((t) => t.done).length;
+    list.append(el('section', { className: 'project' },
+      tasks.length ? el('div', { className: 'ptitle' }, el('span', { style: 'flex:1' }),
+        el('span', { className: 'cnt', textContent: `${doneCount}/${tasks.length}` })) : null,
+      ul,
+      el('div', { className: 'add' }, addInputFor(''))));
+    if (focusProject !== undefined) list.querySelector('.add input').focus();
+    return;
+  }
+
   const d = parse(currentDay);
   $('dateLabel').textContent = short(currentDay);
   const sub = $('dateSub');
   sub.textContent = DOW[d.getDay()] + (currentDay === todayStr() ? ' · Hôm nay' : '');
   sub.className = isWeekday(currentDay) ? '' : 'weekend';
 
-  const list = $('list');
-  list.innerHTML = '';
   const g = groups();
   if (!g.size) list.append(el('p', { className: 'empty', textContent: 'Chưa có task nào. Thêm project bên dưới 👇' }));
 
@@ -161,32 +224,8 @@ function render(focusProject) {
     title.onkeydown = (e) => e.key === 'Enter' && e.target.blur();
 
     const ul = el('ul');
-    for (const t of items) {
-      const cb = el('input', { type: 'checkbox', checked: t.done, onchange: (e) => updateTask(t, { done: e.target.checked }) });
-      const txt = el('input', { className: 'text', value: t.text });
-      txt.onchange = (e) => {
-        const v = e.target.value.trim();
-        v ? updateTask(t, { text: v }) : deleteTask(t);
-      };
-      txt.onkeydown = (e) => e.key === 'Enter' && e.target.blur();
-      const carried = t.original_day !== t.day
-        ? el('span', { className: 'carried', title: 'Tạo ngày ' + t.original_day, textContent: '↪ ' + short(t.original_day) })
-        : null;
-      const imp = el('button', {
-        className: t.important_at ? 'imp on' : 'imp',
-        textContent: '!',
-        title: t.important_at ? '⏰ ' + fmtDateTime(t.important_at) : 'Đánh dấu quan trọng',
-        onclick: () => openImportant(t),
-      });
-      const x = el('button', { className: 'x', textContent: '✕', title: 'Xoá', onclick: () => deleteTask(t) });
-      ul.append(el('li', { className: t.done ? 'done' : '' }, imp, cb, txt, carried, x));
-    }
-
-    const addInput = el('input', { placeholder: '+ Thêm task' });
-    addInput.onkeydown = (e) => {
-      if (e.key === 'Enter' && e.target.value.trim()) { addTask(project, e.target.value.trim()); e.target.value = ''; }
-    };
-    addInput.dataset.project = project;
+    items.forEach((t) => ul.append(taskLi(t)));
+    const addInput = addInputFor(project);
 
     list.append(el('section', { className: 'project' },
       el('div', { className: 'ptitle' }, title,
@@ -206,6 +245,7 @@ function go(day) { currentDay = day; tasks = []; render(); load(); }
 $('prev').onclick = () => go(addDays(currentDay, -1));
 $('next').onclick = () => go(addDays(currentDay, 1));
 $('todayBtn').onclick = () => go(todayStr());
+document.querySelectorAll('.tabs button').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
 
 $('newProj').addEventListener('submit', (e) => {
   e.preventDefault();

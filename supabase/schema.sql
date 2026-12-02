@@ -27,3 +27,6 @@ alter publication supabase_realtime add table public.tasks;
 
 -- Đánh dấu task quan trọng kèm ngày giờ
 alter table public.tasks add column if not exists important_at timestamptz;
+
+-- Tab: 'work' (công việc theo ngày/project) | 'personal' (việc cá nhân)
+alter table public.tasks add column if not exists list text not null default 'work';
