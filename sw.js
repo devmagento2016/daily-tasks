@@ -1,5 +1,5 @@
 // Cache app shell (network-first) để app mở được khi mạng chập chờn.
-const CACHE = 'daily-tasks-v1';
+const CACHE = 'daily-tasks-v2';
 const SHELL = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

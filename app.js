@@ -43,6 +43,8 @@ function setUser(u) {
   user = u;
   $('authView').hidden = !!u;
   $('appView').hidden = !u;
+  $('tabsNav').hidden = !u;
+  $('fab').hidden = !u;
   // setTimeout: tránh deadlock khi gọi Supabase bên trong onAuthStateChange
   if (u) { $('who').textContent = u.email; setTimeout(start, 0); }
 }
@@ -196,15 +198,29 @@ function render(focusProject) {
   const list = $('list');
   list.innerHTML = '';
 
+  // header + stats
+  const h = new Date().getHours();
+  $('hello').textContent = (h < 11 ? 'Chào buổi sáng ☀️' : h < 14 ? 'Chào buổi trưa 🍜' : h < 18 ? 'Chào buổi chiều 🌤️' : 'Chào buổi tối 🌙');
+  $('pageTitle').textContent = work ? 'Công việc' : 'Cá nhân';
+  const total = tasks.length, done = tasks.filter((t) => t.done).length;
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  $('statLeft').textContent = total - done;
+  $('statDone').textContent = done;
+  $('statSub').textContent = total && done === total ? 'Xong hết rồi! 🎉' : `${pct}% hoàn thành`;
+  $('statBar').style.width = pct + '%';
+
   if (!work) {
     const ul = el('ul');
     tasks.forEach((t) => ul.append(taskLi(t)));
-    const doneCount = tasks.filter((t) => t.done).length;
-    list.append(el('section', { className: 'project' },
-      tasks.length ? el('div', { className: 'ptitle' }, el('span', { style: 'flex:1' }),
-        el('span', { className: 'cnt', textContent: `${doneCount}/${tasks.length}` })) : null,
+    const sec = el('section', { className: 'project' },
+      el('div', { className: 'ptitle' }, el('div', { className: 'avatar', textContent: '🏠' }),
+        el('b', { style: 'flex:1;font-size:18px', textContent: 'Việc cần làm' }),
+        el('span', { className: 'cnt' + (total && done === total ? ' full' : ''), textContent: `${done}/${total}` })),
+      el('div', { className: 'bar pbar' }, el('i', { style: `width:${pct}%` })),
       ul,
-      el('div', { className: 'add' }, addInputFor(''))));
+      el('div', { className: 'add' }, addInputFor('')));
+    sec.style.setProperty('--h', 32);
+    list.append(sec);
     if (focusProject !== undefined) list.querySelector('.add input').focus();
     return;
   }
@@ -216,7 +232,8 @@ function render(focusProject) {
   sub.className = isWeekday(currentDay) ? '' : 'weekend';
 
   const g = groups();
-  if (!g.size) list.append(el('p', { className: 'empty', textContent: 'Chưa có task nào. Thêm project bên dưới 👇' }));
+  if (!g.size) list.append(el('div', { className: 'empty' }, el('div', { textContent: '🌱' }),
+    el('p', { textContent: 'Chưa có task nào. Bấm + để thêm project!' })));
 
   for (const [project, items] of g) {
     const doneCount = items.filter((t) => t.done).length;
@@ -227,18 +244,37 @@ function render(focusProject) {
     items.forEach((t) => ul.append(taskLi(t)));
     const addInput = addInputFor(project);
 
-    list.append(el('section', { className: 'project' },
-      el('div', { className: 'ptitle' }, title,
-        el('span', { className: 'cnt', textContent: `${doneCount}/${items.length}` }),
+    const p = items.length ? Math.round((doneCount / items.length) * 100) : 0;
+    const sec = el('section', { className: 'project' },
+      el('div', { className: 'ptitle' },
+        el('div', { className: 'avatar', textContent: (project[0] || '?').toUpperCase() }),
+        title,
+        el('span', { className: 'cnt' + (items.length && doneCount === items.length ? ' full' : ''), textContent: `${doneCount}/${items.length}` }),
         el('button', { className: 'x', textContent: '✕', title: 'Xoá project', onclick: () => deleteProject(project, items.length) })),
+      el('div', { className: 'bar pbar' }, el('i', { style: `width:${p}%` })),
       ul,
-      el('div', { className: 'add' }, addInput)));
+      el('div', { className: 'add' }, addInput));
+    sec.style.setProperty('--h', hueOf(project));
+    list.append(sec);
   }
 
   if (focusProject) {
     [...list.querySelectorAll('.add input')].find((i) => i.dataset.project === focusProject)?.focus();
   }
 }
+
+// màu ổn định theo tên project
+function hueOf(s) {
+  let h = 0;
+  for (const c of s.toLowerCase()) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  return h % 360;
+}
+
+$('fab').onclick = () => {
+  const target = tab === 'work' ? $('newProjName') : document.querySelector('.add input');
+  target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  target?.focus();
+};
 
 // ---------- navigation ----------
 function go(day) { currentDay = day; tasks = []; render(); load(); }
