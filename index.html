@@ -94,6 +94,11 @@
   .btn:hover { background:var(--accent-2); }
   .btn.ghost { background:var(--card2); color:var(--fg); }
   .btn.green { background:var(--green); color:#fff; }
+  .pchips { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  .pchip { padding:6px 12px; border-radius:999px; font-size:13px; font-weight:600;
+           background:hsl(var(--h) 80% 55% / .15); color:hsl(var(--h) 90% 66%); }
+  .pchip:hover { background:hsl(var(--h) 80% 55% / .28); }
+  .dup { font-size:16px; }
   .empty { text-align:center; margin:40px 0 0; color:var(--muted); }
   .empty div { font-size:52px; }
   footer { margin-top:32px; display:flex; gap:10px; justify-content:center; align-items:center; color:var(--muted); font-size:13px; flex-wrap:wrap; }
@@ -176,9 +181,11 @@
 
     <div id="list"></div>
     <form class="newproj" id="newProj">
-      <input id="newProjName" placeholder="✨ Thêm project mới (vd: Eureka)">
+      <input id="newProjName" list="projList" autocomplete="off" placeholder="✨ Chọn hoặc nhập project mới">
       <button class="btn">Thêm</button>
     </form>
+    <datalist id="projList"></datalist>
+    <div class="pchips" id="projChips"></div>
     <footer>
       <button class="chip" id="importBtn">📥 Import text</button>
       <span id="who"></span>

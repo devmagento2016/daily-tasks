@@ -65,30 +65,53 @@ $('signup').onclick = async () => {
 $('logout').onclick = () => sb.auth.signOut();
 
 // ---------- rollover ----------
-// Chỉ chạy vào ngày trong tuần (T2–T6): mọi task chưa xong ở các ngày trước được dời sang hôm nay.
-// Thứ 7 / CN không dời → task còn lại của T6 sẽ sang T2.
+// Task chưa xong ở các ngày trước được dời sang hôm nay; task đã xong ở lại ngày cũ.
+// - Công việc: chỉ T2–T6 (T7/CN không dời → còn lại của T6 sang T2).
+// - Cá nhân: mọi ngày.
 async function rollover() {
   const today = todayStr();
-  if (!isWeekday(today)) return;
+  const lists = isWeekday(today) ? ['work', 'personal'] : ['personal'];
   const { data, error } = await sb.from('tasks')
     .update({ day: today })
-    .eq('list', 'work').lt('day', today).eq('done', false)
+    .in('list', lists).lt('day', today).eq('done', false)
     .select('id');
-  if (!fail(error) && data.length) toast(`Đã chuyển ${data.length} task chưa xong sang hôm nay`, 3000);
+  if (!fail(error) && data.length) toast(`Đã chuyển ${data.length} việc chưa xong sang hôm nay`, 3000);
 }
 
 // ---------- data ----------
-// tab: 'work' (theo ngày + project) | 'personal' (1 danh sách, không ngày/project)
+// tab: 'work' (theo ngày + project) | 'personal' (theo ngày, không project)
 let tab = (() => { try { return localStorage.getItem('tab') || 'work'; } catch { return 'work'; } })();
+let knownProjects = [];   // các project đã từng dùng (mới nhất trước)
+let deferredRender = false;
 
 async function load() {
   const day = currentDay, t = tab;
-  let q = sb.from('tasks').select('*').eq('list', t);
-  if (t === 'work') q = q.eq('day', day);
-  const { data, error } = await q.order('done').order('position').order('created_at');
+  const { data, error } = await sb.from('tasks').select('*')
+    .eq('list', t).eq('day', day).order('position').order('created_at');
   if (fail(error) || day !== currentDay || t !== tab) return;
-  tasks = t === 'work' ? data.sort((a, b) => a.position - b.position) : data;
+  tasks = data;
+  safeRender();
+}
+
+// Không vẽ lại khi đang gõ dở (vd realtime từ thiết bị khác) → tránh mất chữ
+function safeRender() {
+  const a = document.activeElement;
+  if (a && $('list').contains(a) && a.tagName === 'INPUT' && a.type !== 'checkbox' && a.value.trim()) {
+    deferredRender = true;
+    return;
+  }
   render();
+}
+$('list').addEventListener('focusout', () => setTimeout(() => {
+  if (deferredRender && !$('list').contains(document.activeElement)) { deferredRender = false; render(); }
+}, 0));
+
+async function loadProjects() {
+  const { data, error } = await sb.from('tasks').select('project, created_at')
+    .eq('list', 'work').order('created_at', { ascending: false }).limit(2000);
+  if (error) return;
+  knownProjects = [...new Set(data.map((r) => r.project).filter(Boolean))];
+  renderProjectPicker();
 }
 
 function setTab(t) {
@@ -112,13 +135,29 @@ function groups() {
 const nextPos = () => (tasks.length ? Math.max(...tasks.map((t) => t.position)) + 1 : 1);
 
 async function addTask(project, text) {
-  const day = tab === 'work' ? currentDay : todayStr();
-  const row = { list: tab, day, original_day: day, project, text, position: nextPos() };
+  const row = { list: tab, day: currentDay, original_day: currentDay, project, text, position: nextPos() };
   const { data, error } = await sb.from('tasks').insert(row).select().single();
   if (fail(error)) return;
   tasks.push(data);
   pendingProjects[currentDay] = (pendingProjects[currentDay] || []).filter((p) => p !== project);
+  if (tab === 'work' && !knownProjects.includes(project)) knownProjects.unshift(project);
   render(project);
+}
+
+// Nhân bản task: tạo dòng mới ngay bên dưới, chưa tick, rồi focus để sửa
+async function duplicateTask(t) {
+  const sorted = [...tasks].sort((a, b) => a.position - b.position);
+  const next = sorted[sorted.indexOf(t) + 1];
+  const position = next ? (t.position + next.position) / 2 : t.position + 1;
+  const row = { list: t.list, day: t.day, original_day: currentDay, project: t.project, text: t.text,
+                important_at: t.important_at, position };
+  const { data, error } = await sb.from('tasks').insert(row).select().single();
+  if (fail(error)) return;
+  tasks.push(data);
+  tasks.sort((a, b) => a.position - b.position);
+  render();
+  const input = document.querySelector(`li[data-id="${data.id}"] .text`);
+  if (input) { input.focus(); input.select(); }
 }
 
 async function updateTask(t, patch) {
@@ -166,7 +205,7 @@ function taskLi(t) {
     v ? updateTask(t, { text: v }) : deleteTask(t);
   };
   txt.onkeydown = (e) => e.key === 'Enter' && e.target.blur();
-  const carried = tab === 'work' && t.original_day !== t.day
+  const carried = t.original_day < t.day
     ? el('span', { className: 'carried', title: 'Tạo ngày ' + t.original_day, textContent: '↪ ' + short(t.original_day) })
     : null;
   const imp = el('button', {
@@ -175,23 +214,53 @@ function taskLi(t) {
     title: t.important_at ? '⏰ ' + fmtDateTime(t.important_at) : 'Đánh dấu quan trọng',
     onclick: () => openImportant(t),
   });
+  const dup = el('button', { className: 'x dup', textContent: '⧉', title: 'Nhân bản task', onclick: () => duplicateTask(t) });
   const x = el('button', { className: 'x', textContent: '✕', title: 'Xoá', onclick: () => deleteTask(t) });
-  return el('li', { className: t.done ? 'done' : '' }, imp, cb, txt, carried, x);
+  const li = el('li', { className: t.done ? 'done' : '' }, imp, cb, txt, carried, dup, x);
+  li.dataset.id = t.id;
+  return li;
 }
 
+// 'change' bắt cả Enter lẫn chạm ra ngoài (blur) → hoạt động trên bàn phím điện thoại
 function addInputFor(project) {
-  const addInput = el('input', { placeholder: tab === 'work' ? '+ Thêm task' : '+ Thêm việc cần làm' });
-  addInput.onkeydown = (e) => {
-    if (e.key === 'Enter' && e.target.value.trim()) { addTask(project, e.target.value.trim()); e.target.value = ''; }
+  const addInput = el('input', { placeholder: tab === 'work' ? '+ Thêm task' : '+ Thêm việc cần làm', enterKeyHint: 'done' });
+  const submit = () => {
+    const v = addInput.value.trim();
+    addInput.value = '';
+    if (v) addTask(project, v);
   };
+  addInput.onchange = submit;
+  addInput.onkeydown = (e) => { if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); submit(); } };
   addInput.dataset.project = project;
   return addInput;
+}
+
+// Gợi ý project đã từng dùng: datalist cho ô nhập + chip bấm nhanh
+function renderProjectPicker() {
+  const dl = $('projList');
+  dl.innerHTML = '';
+  knownProjects.forEach((p) => dl.append(el('option', { value: p })));
+  const box = $('projChips');
+  box.innerHTML = '';
+  if (tab !== 'work') return;
+  const onPage = groups();
+  knownProjects.filter((p) => !onPage.has(p)).slice(0, 12).forEach((p) => {
+    const c = el('button', { type: 'button', className: 'pchip', textContent: '+ ' + p, onclick: () => addProject(p) });
+    c.style.setProperty('--h', hueOf(p));
+    box.append(c);
+  });
+}
+
+function addProject(name) {
+  name = name.trim();
+  if (!name) return;
+  if (!groups().has(name)) (pendingProjects[currentDay] ||= []).push(name);
+  render(name);
 }
 
 function render(focusProject) {
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   const work = tab === 'work';
-  $('dayNav').hidden = !work;
   $('newProj').hidden = !work;
   $('importBtn').hidden = !work;
 
@@ -209,6 +278,12 @@ function render(focusProject) {
   $('statSub').textContent = total && done === total ? 'Xong hết rồi! 🎉' : `${pct}% hoàn thành`;
   $('statBar').style.width = pct + '%';
 
+  const d = parse(currentDay);
+  $('dateLabel').textContent = short(currentDay);
+  const sub = $('dateSub');
+  sub.textContent = DOW[d.getDay()] + (currentDay === todayStr() ? ' · Hôm nay' : '');
+  sub.className = isWeekday(currentDay) ? '' : 'weekend';
+
   if (!work) {
     const ul = el('ul');
     tasks.forEach((t) => ul.append(taskLi(t)));
@@ -222,14 +297,9 @@ function render(focusProject) {
     sec.style.setProperty('--h', 32);
     list.append(sec);
     if (focusProject !== undefined) list.querySelector('.add input').focus();
+    renderProjectPicker();
     return;
   }
-
-  const d = parse(currentDay);
-  $('dateLabel').textContent = short(currentDay);
-  const sub = $('dateSub');
-  sub.textContent = DOW[d.getDay()] + (currentDay === todayStr() ? ' · Hôm nay' : '');
-  sub.className = isWeekday(currentDay) ? '' : 'weekend';
 
   const g = groups();
   if (!g.size) list.append(el('div', { className: 'empty' }, el('div', { textContent: '🌱' }),
@@ -258,6 +328,7 @@ function render(focusProject) {
     list.append(sec);
   }
 
+  renderProjectPicker();
   if (focusProject) {
     [...list.querySelectorAll('.add input')].find((i) => i.dataset.project === focusProject)?.focus();
   }
@@ -285,11 +356,9 @@ document.querySelectorAll('.tabs button').forEach((b) => (b.onclick = () => setT
 
 $('newProj').addEventListener('submit', (e) => {
   e.preventDefault();
-  const name = $('newProjName').value.trim();
-  if (!name) return;
+  const name = $('newProjName').value;
   $('newProjName').value = '';
-  if (!groups().has(name)) (pendingProjects[currentDay] ||= []).push(name);
-  render(name);
+  addProject(name);
 });
 
 // ---------- important ----------
@@ -365,6 +434,7 @@ async function start() {
   render();
   await rollover();
   await load();
+  loadProjects();
   if (channel) sb.removeChannel(channel);
   let t;
   channel = sb.channel('tasks-' + user.id)
